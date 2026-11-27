@@ -4,12 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from './authContext.js';
 import { TimerProvider } from './TimerContext.jsx';
 import { useTimer } from './useTimer.js';
-import { startFreeSession } from '../lib/timer/engine.js';
+import { createSession } from '../api/sessions.js';
+import { finishFreeSession, startFreeSession } from '../lib/timer/engine.js';
 import {
   clearSnapshot,
   getSnapshotKey,
+  readSnapshot,
   writeSnapshot
 } from '../lib/timer/snapshot.js';
+
+vi.mock('../api/sessions.js', () => ({ createSession: vi.fn() }));
 
 const BASE = 1_700_000_000_000;
 const USER = { id: 1, name: 'Ana', email: 'ana@example.com' };
@@ -25,6 +29,7 @@ function Probe() {
       <span data-testid="recovery">
         {timer.recovery?.state.status ?? 'none'}
       </span>
+      <span data-testid="notice">{timer.notice ?? ''}</span>
       <button
         type="button"
         onClick={() => timer.updateConfig({ subjectId: 1 })}
@@ -53,14 +58,23 @@ function Probe() {
   );
 }
 
-function renderProvider() {
-  return render(
-    <AuthContext.Provider value={{ user: USER }}>
+function Provider({ user = USER, authEpoch = 0 }) {
+  return (
+    <AuthContext.Provider value={{ user, authEpoch }}>
       <TimerProvider>
         <Probe />
       </TimerProvider>
     </AuthContext.Provider>
   );
+}
+
+function renderProvider(auth = {}) {
+  const view = render(<Provider {...auth} />);
+
+  return {
+    ...view,
+    setAuth: (next) => view.rerender(<Provider {...next} />)
+  };
 }
 
 function advanceTo(nextTime) {
@@ -74,6 +88,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(BASE);
   window.localStorage.clear();
+  createSession.mockReset();
+  createSession.mockResolvedValue({ session: { id: 7 } });
 });
 
 afterEach(() => {
@@ -151,5 +167,100 @@ describe('TimerContext', () => {
     expect(screen.getByTestId('recovery')).toHaveTextContent('none');
     expect(screen.getByTestId('status')).toHaveTextContent('none');
     expect(window.localStorage.getItem(getSnapshotKey(USER.id))).toBeNull();
+  });
+
+  it('guarda automáticamente al restaurarse la sesión, sin duplicados', async () => {
+    const started = startFreeSession({
+      clientId: CLIENT_ID,
+      subjectId: 1,
+      startedAt: BASE
+    });
+    writeSnapshot(USER.id, finishFreeSession(started, BASE + 120_000), BASE + 120_000);
+
+    const view = renderProvider();
+    expect(createSession).not.toHaveBeenCalled();
+
+    await act(async () => {
+      view.setAuth({ authEpoch: 1 });
+      await Promise.resolve();
+    });
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(createSession.mock.calls[0][0]).toMatchObject({
+      clientId: CLIENT_ID,
+      status: 'completed',
+      effectiveSeconds: 120
+    });
+    expect(readSnapshot(USER.id)).toBeNull();
+    expect(screen.getByTestId('notice')).toHaveTextContent(
+      'guardada automáticamente'
+    );
+
+    await act(async () => {
+      view.setAuth({ authEpoch: 2 });
+      await Promise.resolve();
+    });
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('no guarda el snapshot pendiente con una cuenta distinta', async () => {
+    const started = startFreeSession({
+      clientId: CLIENT_ID,
+      subjectId: 1,
+      startedAt: BASE
+    });
+    writeSnapshot(2, finishFreeSession(started, BASE + 120_000), BASE + 120_000);
+
+    const view = renderProvider();
+
+    await act(async () => {
+      view.setAuth({ authEpoch: 1 });
+      await Promise.resolve();
+    });
+
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
+  it('mantiene el pendiente y avisa si falla por un error que no es de auth', async () => {
+    const started = startFreeSession({
+      clientId: CLIENT_ID,
+      subjectId: 1,
+      startedAt: BASE
+    });
+    writeSnapshot(USER.id, finishFreeSession(started, BASE + 120_000), BASE + 120_000);
+    createSession.mockRejectedValueOnce({ code: 'SESSION_OVERLAP' });
+
+    const view = renderProvider();
+
+    await act(async () => {
+      view.setAuth({ authEpoch: 1 });
+      await Promise.resolve();
+    });
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(readSnapshot(USER.id)).toBeTruthy();
+    expect(screen.getByTestId('notice')).toHaveTextContent('No se pudo guardar');
+  });
+
+  it('no muestra un error de guardado si la falla fue de autenticación', async () => {
+    const started = startFreeSession({
+      clientId: CLIENT_ID,
+      subjectId: 1,
+      startedAt: BASE
+    });
+    writeSnapshot(USER.id, finishFreeSession(started, BASE + 120_000), BASE + 120_000);
+    createSession.mockRejectedValueOnce({ code: 'UNAUTHENTICATED' });
+
+    const view = renderProvider();
+
+    await act(async () => {
+      view.setAuth({ authEpoch: 1 });
+      await Promise.resolve();
+    });
+
+    expect(createSession).toHaveBeenCalledTimes(1);
+    expect(readSnapshot(USER.id)).toBeTruthy();
+    expect(screen.getByTestId('notice')).toHaveTextContent('');
   });
 });

@@ -1,24 +1,45 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import * as authApi from '../api/auth.js';
-import { setAuthFailureHandler } from '../api/client.js';
+import {
+  setAuthFailureHandler,
+  setAuthRestoredHandler
+} from '../api/client.js';
+import { SESSION_EXPIRED_MESSAGE } from '../lib/authRetry.js';
 import { AuthContext } from './authContext.js';
+import { ToastContext } from './toastContext.js';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [status, setStatus] = useState('loading');
   const [bootstrapError, setBootstrapError] = useState(null);
+  const [authEpoch, setAuthEpoch] = useState(0);
+  const toast = useContext(ToastContext);
+  const showToast = toast?.showToast;
 
   const clearAuth = useCallback(() => {
     setUser(null);
     setStatus('anonymous');
   }, []);
 
-  useEffect(() => {
-    setAuthFailureHandler(clearAuth);
+  const handleAuthFailure = useCallback(() => {
+    clearAuth();
+    showToast?.({ message: SESSION_EXPIRED_MESSAGE, type: 'error' });
+  }, [clearAuth, showToast]);
 
-    return () => setAuthFailureHandler(null);
-  }, [clearAuth]);
+  const handleAuthRestored = useCallback(() => {
+    setAuthEpoch((current) => current + 1);
+  }, []);
+
+  useEffect(() => {
+    setAuthFailureHandler(handleAuthFailure);
+    setAuthRestoredHandler(handleAuthRestored);
+
+    return () => {
+      setAuthFailureHandler(null);
+      setAuthRestoredHandler(null);
+    };
+  }, [handleAuthFailure, handleAuthRestored]);
 
   useEffect(() => {
     let active = true;
@@ -106,6 +127,7 @@ export function AuthProvider({ children }) {
       user,
       status,
       bootstrapError,
+      authEpoch,
       isLoading: status === 'loading',
       isAuthenticated: status === 'authenticated',
       login,
@@ -119,6 +141,7 @@ export function AuthProvider({ children }) {
       user,
       status,
       bootstrapError,
+      authEpoch,
       login,
       register,
       logout,

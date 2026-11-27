@@ -19,6 +19,8 @@ import {
   verifyPassword
 } from './password.service.js';
 import {
+  isExpired,
+  isValidTokenUserId,
   signAccessToken,
   signRefreshToken,
   verifyRefreshToken
@@ -142,75 +144,44 @@ export async function refresh(refreshToken) {
     throw invalidRefresh();
   }
 
-  const userId = Number(payload.sub);
-
-  if (!Number.isSafeInteger(userId) || userId <= 0) {
+  if (!isValidTokenUserId(payload.sub)) {
     throw invalidRefresh();
   }
 
-  const connection = await pool.getConnection();
-  let committed = false;
+  const userId = Number(payload.sub);
+  const storedToken = await findRefreshTokenByToken(refreshToken);
 
-  try {
-    await connection.beginTransaction();
-
-    const storedToken = await findRefreshTokenByToken(refreshToken, connection, {
-      forUpdate: true
-    });
-
-    if (!storedToken) {
-      await revokeAllForUser(userId, connection);
-      await connection.commit();
-      committed = true;
-      throw invalidRefresh();
-    }
-
-    if (storedToken.revoked_at) {
-      await revokeAllForUser(storedToken.user_id, connection);
-      await connection.commit();
-      committed = true;
-      throw invalidRefresh();
-    }
-
-    if (new Date(storedToken.expires_at).getTime() <= Date.now()) {
-      await revokeById(storedToken.id, connection);
-      await connection.commit();
-      committed = true;
-      throw invalidRefresh();
-    }
-
-    const user = await findById(storedToken.user_id, connection);
-
-    if (!user) {
-      await revokeAllForUser(storedToken.user_id, connection);
-      await connection.commit();
-      committed = true;
-      throw invalidRefresh();
-    }
-
-    await revokeById(storedToken.id, connection);
-    const tokens = await issueAndStoreTokens(user.id, connection);
-
-    await connection.commit();
-    committed = true;
-
-    return {
-      user: toPublicUser(user),
-      tokens
-    };
-  } catch (error) {
-    if (!committed) {
-      try {
-        await connection.rollback();
-      } catch {
-        // El error original es más útil que un fallo de rollback.
-      }
-    }
-
-    throw error;
-  } finally {
-    connection.release();
+  if (!storedToken) {
+    await revokeAllForUser(userId);
+    throw invalidRefresh();
   }
+
+  if (storedToken.revoked_at) {
+    await revokeAllForUser(storedToken.user_id);
+    throw invalidRefresh();
+  }
+
+  if (isExpired(storedToken.expires_at, Date.now())) {
+    await revokeById(storedToken.id);
+    throw invalidRefresh();
+  }
+
+  const user = await findById(storedToken.user_id);
+
+  if (!user) {
+    await revokeAllForUser(storedToken.user_id);
+    throw invalidRefresh();
+  }
+
+  // El refresh se reutiliza hasta vencer: rotarlo desloguearía a otras
+  // pestañas que renueven con la misma cookie.
+  return {
+    user: toPublicUser(user),
+    tokens: {
+      accessToken: signAccessToken(userId),
+      refreshToken
+    }
+  };
 }
 
 export async function logout(refreshToken) {

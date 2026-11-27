@@ -3,8 +3,8 @@ import jwt from 'jsonwebtoken';
 
 import { env } from '../config/env.js';
 
-export const ACCESS_TOKEN_TTL_MS = 15 * 60 * 1000;
-export const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
+export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class TokenTypeError extends Error {
   constructor(message = 'Tipo de token inválido.') {
@@ -13,29 +13,39 @@ export class TokenTypeError extends Error {
   }
 }
 
+export function ttlSeconds(ms) {
+  return Math.floor(ms / 1000);
+}
+
+export function buildAccessPayload(userId) {
+  return { sub: String(userId), typ: 'access' };
+}
+
+export function buildRefreshPayload(userId) {
+  return { sub: String(userId), typ: 'refresh' };
+}
+
+export function isValidTokenUserId(value) {
+  const userId = Number(value);
+
+  return Number.isSafeInteger(userId) && userId > 0;
+}
+
+export function isExpired(expiresAt, now) {
+  return new Date(expiresAt).getTime() <= now;
+}
+
 export function signAccessToken(userId) {
-  return jwt.sign(
-    {
-      sub: String(userId),
-      typ: 'access'
-    },
-    env.JWT_ACCESS_SECRET,
-    { expiresIn: '15m' }
-  );
+  return jwt.sign(buildAccessPayload(userId), env.JWT_ACCESS_SECRET, {
+    expiresIn: ttlSeconds(ACCESS_TOKEN_TTL_MS)
+  });
 }
 
 export function signRefreshToken(userId) {
-  const token = jwt.sign(
-    {
-      sub: String(userId),
-      typ: 'refresh'
-    },
-    env.JWT_REFRESH_SECRET,
-    {
-      expiresIn: '7d',
-      jwtid: randomUUID()
-    }
-  );
+  const token = jwt.sign(buildRefreshPayload(userId), env.JWT_REFRESH_SECRET, {
+    expiresIn: ttlSeconds(REFRESH_TOKEN_TTL_MS),
+    jwtid: randomUUID()
+  });
 
   return {
     token,

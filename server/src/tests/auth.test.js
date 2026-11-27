@@ -155,7 +155,7 @@ describe('auth', () => {
     expect(cookieHeader(valid, 'st_refresh')).toBeTruthy();
   });
 
-  it('rota el refresh y detecta reutilización', async () => {
+  it('reutiliza el refresh y emite un access nuevo', async () => {
     const { refreshCookie } = await registerUser();
 
     const firstRefresh = await request(app)
@@ -163,21 +163,46 @@ describe('auth', () => {
       .set('Cookie', refreshCookie);
 
     expect(firstRefresh.status).toBe(200);
-    const rotatedRefresh = cookieHeader(firstRefresh, 'st_refresh');
-    expect(rotatedRefresh).toBeTruthy();
-    expect(rotatedRefresh).not.toBe(refreshCookie);
+    expect(firstRefresh.body.data.user).toBeTruthy();
+    expect(cookieHeader(firstRefresh, 'st_refresh')).toBe(refreshCookie);
+    expect(cookieHeader(firstRefresh, 'st_access')).toBeTruthy();
 
-    const reuse = await request(app)
+    const secondRefresh = await request(app)
       .post('/api/auth/refresh')
       .set('Cookie', refreshCookie);
 
-    expect(reuse.status).toBe(401);
+    expect(secondRefresh.status).toBe(200);
+    expect(cookieHeader(secondRefresh, 'st_refresh')).toBe(refreshCookie);
 
-    const afterReuse = await request(app)
+    const accessCookie = cookieHeader(secondRefresh, 'st_access');
+    const me = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', accessCookie);
+
+    expect(me.status).toBe(200);
+  });
+
+  it('usa cookies de 1 hora y 30 días y mantiene el contrato de respuesta', async () => {
+    const { response, email, refreshCookie } = await registerUser();
+
+    const accessHeader = cookieWithAttributes(response, 'st_access');
+    const refreshHeader = cookieWithAttributes(response, 'st_refresh');
+
+    expect(accessHeader).toMatch(/max-age=3600(?!\d)/i);
+    expect(refreshHeader).toMatch(/max-age=2592000(?!\d)/i);
+    expect(accessHeader.toLowerCase()).toContain('samesite=lax');
+    expect(refreshHeader.toLowerCase()).toContain('samesite=lax');
+    expect(Object.keys(response.body)).toEqual(['data']);
+    expect(Object.keys(response.body.data)).toEqual(['user']);
+
+    const refreshed = await request(app)
       .post('/api/auth/refresh')
-      .set('Cookie', rotatedRefresh);
+      .set('Cookie', refreshCookie);
 
-    expect(afterReuse.status).toBe(401);
+    expect(refreshed.status).toBe(200);
+    expect(Object.keys(refreshed.body)).toEqual(['data']);
+    expect(Object.keys(refreshed.body.data)).toEqual(['user']);
+    expect(refreshed.body.data.user.email).toBe(email);
   });
 
   it('hace logout y deja de aceptar el refresh', async () => {

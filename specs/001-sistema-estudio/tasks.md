@@ -304,3 +304,7 @@ performance con 10 000 sesiones, la regresión MySQL 8.x y el checklist manual.
 - No cambiar rutas de API ya acordadas sin actualizar spec/plan/tasks.
 - No avanzar de fase con tests rojos o un gate incompleto.
 - No escribir credenciales, tokens ni datos personales en logs o en el repositorio.
+
+## Continuidad
+
+- La spec 002 (tema oscuro) y la 003 (sesión prolongada) se documentan en sus propias carpetas. La 003 amplía la autenticación sin cambiar esquema ni rutas: access 1 h, refresh 30 días sin rotación, renovación silenciosa ante cualquier 401 y guardado automático del estudio pendiente al reloguear. Ver `specs/003-sesion-prolongada/` y `docs/QA.md`.

@@ -28,6 +28,7 @@ import {
   tryAcquireTabLock,
   writeSnapshot
 } from '../lib/timer/snapshot.js';
+import { payloadFromSnapshot } from '../lib/timer/pendingSave.js';
 import { useAuth } from './useAuth.js';
 import { TimerContext } from './timerContext.js';
 
@@ -100,7 +101,7 @@ function showBrowserNotification(title, body) {
 }
 
 export function TimerProvider({ children }) {
-  const { user } = useAuth();
+  const { user, authEpoch } = useAuth();
   const userId = user?.id;
   const [timer, setTimer] = useState(null);
   const [now, setNow] = useState(() => Date.now());
@@ -114,14 +115,24 @@ export function TimerProvider({ children }) {
   const [tabId] = useState(createTabId);
   const timerRef = useRef(null);
   const previousTimerRef = useRef(null);
+  const autoSaveRef = useRef(null);
   const saveState = useSessionSave();
-  const { reset: resetSave } = saveState;
+  const {
+    save: savePayload,
+    pendingPayload,
+    isAuthError,
+    reset: resetSave
+  } = saveState;
 
   useEffect(() => {
     timerRef.current = timer;
   }, [timer]);
 
   useEffect(() => {
+    // Un cambio de cuenta no debe heredar el guardado pendiente de la anterior.
+    // oxlint-disable-next-line react/set-state-in-effect
+    resetSave();
+
     if (!userId) {
       // oxlint-disable-next-line react/set-state-in-effect
       setTimer(null);
@@ -139,7 +150,42 @@ export function TimerProvider({ children }) {
         lock && lock.tabId !== tabId && isTabLockFresh(lock, Date.now())
       )
     );
-  }, [tabId, userId]);
+  }, [resetSave, tabId, userId]);
+
+  useEffect(() => {
+    if (!userId || !authEpoch) {
+      return;
+    }
+
+    const pending =
+      pendingPayload ?? payloadFromSnapshot(readSnapshot(userId));
+
+    if (!pending) {
+      return;
+    }
+
+    const attempt = `${authEpoch}:${pending.clientId}`;
+
+    if (autoSaveRef.current === attempt) {
+      return;
+    }
+
+    autoSaveRef.current = attempt;
+
+    void savePayload(pending)
+      .then(() => {
+        clearSnapshot(userId);
+        releaseTabLock(tabId);
+        setNotice('Sesión guardada automáticamente.');
+      })
+      .catch((error) => {
+        if (!isAuthError(error)) {
+          setNotice(
+            'No se pudo guardar la sesión. Se reintentará cuando vuelvas a entrar.'
+          );
+        }
+      });
+  }, [authEpoch, isAuthError, pendingPayload, savePayload, tabId, userId]);
 
   useEffect(() => {
     if (!userId || !timer) {

@@ -1,7 +1,14 @@
+import {
+  isAuthEndpoint,
+  isAuthFailure,
+  shouldRenewOn401
+} from '../lib/authRetry.js';
+
 const API_BASE = '/api';
 
 let refreshPromise = null;
 let authFailureHandler = null;
+let authRestoredHandler = null;
 
 export class ApiError extends Error {
   constructor({ status, code, message, fields }) {
@@ -17,8 +24,16 @@ export function setAuthFailureHandler(handler) {
   authFailureHandler = handler;
 }
 
+export function setAuthRestoredHandler(handler) {
+  authRestoredHandler = handler;
+}
+
 function notifyAuthFailure() {
   authFailureHandler?.();
+}
+
+function notifyAuthRestored() {
+  authRestoredHandler?.();
 }
 
 async function refreshAccessToken() {
@@ -83,28 +98,37 @@ export async function apiRequest(
       fields: error.fields
     });
 
-    if (response.status === 401 && !skipAuthRefresh) {
-      if (error.code === 'TOKEN_EXPIRED' && !isRetry) {
-        try {
-          await refreshAccessToken();
-          return apiRequest(path, {
-            method,
-            body,
-            headers,
-            signal,
-            skipAuthRefresh,
-            isRetry: true
-          });
-        } catch {
-          notifyAuthFailure();
-          throw apiError;
-        }
-      }
+    if (shouldRenewOn401({ status: response.status, skipAuthRefresh, isRetry })) {
+      try {
+        await refreshAccessToken();
 
+        return apiRequest(path, {
+          method,
+          body,
+          headers,
+          signal,
+          skipAuthRefresh,
+          isRetry: true
+        });
+      } catch (refreshError) {
+        // La propia petición de /auth/refresh ya avisó del fallo si fue 401.
+        if (!isAuthFailure(refreshError)) {
+          notifyAuthFailure();
+        }
+
+        throw apiError;
+      }
+    }
+
+    if (response.status === 401) {
       notifyAuthFailure();
     }
 
     throw apiError;
+  }
+
+  if (response.ok && isAuthEndpoint(path)) {
+    notifyAuthRestored();
   }
 
   return payload?.data ?? payload;

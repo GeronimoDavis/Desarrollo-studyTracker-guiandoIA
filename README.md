@@ -9,7 +9,7 @@ ajustes de cuenta.
 - **Backend:** Node.js + Express 5 + MySQL 8.x (`mysql2`), validación con Zod.
 - **Frontend:** React 19 + Vite + Tailwind CSS 4 + React Router 7.
 - **Base de datos:** `study_tracker` en MySQL 8.x, InnoDB, `utf8mb4_0900_ai_ci`.
-- **Autenticación:** JWT de acceso + refresh token rotativo en cookies httpOnly.
+- **Autenticación:** JWT de acceso (1 h) + refresh token (30 días, sin rotación) en cookies httpOnly; renovación silenciosa ante cualquier 401 y guardado automático del estudio pendiente al reloguear.
 - **Pruebas:** Vitest, Supertest y React Testing Library.
 
 ## Requisitos

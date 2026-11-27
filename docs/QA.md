@@ -127,6 +127,30 @@ gate headless (Edge + CDP) con usuario de prueba y datos sembrados.
 
 ---
 
+## Sesión prolongada (spec 003)
+
+Evidencia: gate headless con Edge + CDP sobre la API en `:4000` y el cliente en
+`:5173`, con un usuario de prueba y 2 h de estudio simuladas en un snapshot
+finalizado (para no esperar una hora real).
+
+| Comprobación | Resultado |
+| --- | --- |
+| T10: borrar `st_access` y hacer una petición | `GET /auth/me` 401 → `POST /auth/refresh` 200 → reintento 200; sin pantalla de login y sin errores de consola |
+| T10: guardado tras la renovación | `POST /sessions` 201 con el mismo `clientId` del snapshot; 1 sola sesión nueva; snapshot y lock limpios |
+| T11: borrar `st_refresh` y provocar el fin de sesión | `POST /auth/refresh` 401 y aviso «Tu sesión terminó. Guardaremos tu estudio cuando vuelvas a entrar.» |
+| T11: reloguear por la UI | `POST /auth/login` 200 → `POST /sessions` 201 con el mismo `clientId`; 1 sola sesión nueva en BD |
+| T12: dos pestañas renuevan a la vez | Ambas siguen en `/` y autenticadas; reutilizar el refresh no revocó al otro |
+| T13: cookies | `st_access` ≈ 3599 s y `st_refresh` ≈ 2591999 s de TTL; ambas `HttpOnly` y `SameSite=Lax` |
+| Gate headless | 12/12 comprobaciones en verde |
+| Suite completa | 62 tests de server + 119 de client; `npm run lint` y `npm run build` sin errores |
+
+Notas del gate: el `clientId` debe ser UUID (`createSessionSchema`) y las sesiones
+simuladas no pueden solaparse (`SESSION_OVERLAP`), por eso la del T11 se ubicó
+4 h en el pasado. Si el registro devuelve 429 por el límite de 5/h, el gate
+reutiliza un usuario de prueba anterior.
+
+---
+
 ## Observaciones
 
 1. **Cuarto umbral del heatmap (resuelto).** El backend calcula las cinco bandas

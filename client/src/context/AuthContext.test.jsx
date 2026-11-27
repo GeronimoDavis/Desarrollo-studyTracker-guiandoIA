@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { AuthProvider } from './AuthContext.jsx';
+import { ToastProvider } from './ToastContext.jsx';
 import { useAuth } from './useAuth.js';
+import * as apiClient from '../api/client.js';
 import * as authApi from '../api/auth.js';
+
+vi.mock('../api/client.js', () => ({
+  setAuthFailureHandler: vi.fn(),
+  setAuthRestoredHandler: vi.fn()
+}));
 
 vi.mock('../api/auth.js', () => ({
   getMe: vi.fn(),
@@ -23,6 +30,7 @@ function Probe() {
     <div>
       <span data-testid="status">{auth.status}</span>
       <span data-testid="email">{auth.user?.email ?? ''}</span>
+      <span data-testid="epoch">{auth.authEpoch}</span>
       <button
         type="button"
         onClick={() => auth.login({ email: 'ana@example.com', password: 'x' })}
@@ -49,9 +57,11 @@ function Probe() {
 
 function renderProvider() {
   return render(
-    <AuthProvider>
-      <Probe />
-    </AuthProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    </ToastProvider>
   );
 }
 
@@ -145,5 +155,39 @@ describe('AuthContext', () => {
       currentPassword: 'x',
       newPassword: 'y'
     });
+  });
+
+  it('incrementa authEpoch al restaurarse la sesión', async () => {
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('anonymous')
+    );
+    expect(screen.getByTestId('epoch')).toHaveTextContent('0');
+
+    const restored = apiClient.setAuthRestoredHandler.mock.calls.at(-1)?.[0];
+
+    act(() => restored());
+
+    expect(screen.getByTestId('epoch')).toHaveTextContent('1');
+  });
+
+  it('avisa en español y cierra sesión si falla la autenticación', async () => {
+    authApi.getMe.mockResolvedValue({
+      user: { id: 1, name: 'Ana', email: 'ana@example.com' }
+    });
+
+    renderProvider();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('authenticated')
+    );
+
+    const failed = apiClient.setAuthFailureHandler.mock.calls.at(-1)?.[0];
+
+    act(() => failed());
+
+    expect(screen.getByTestId('status')).toHaveTextContent('anonymous');
+    expect(screen.getByText(/Guardaremos tu estudio/)).toBeTruthy();
   });
 });

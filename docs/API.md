@@ -4,7 +4,7 @@ Base URL en desarrollo: `http://localhost:4000/api`.
 
 - Las respuestas exitosas usan el sobre `{ "data": ... }`.
 - Los errores usan `{ "error": { "code", "message", "fields"? } }`.
-- La autenticación usa cookies httpOnly: `st_access` (15 min) y `st_refresh` (7 días).
+- La autenticación usa cookies httpOnly: `st_access` (1 h) y `st_refresh` (30 días, sin rotación).
 - Los endpoints marcados con **Auth** requieren la cookie de acceso.
 - Las fechas de calendario usan `YYYY-MM-DD` en la zona IANA del usuario.
 - Los timestamps `startedAt` y `endedAt` son ISO 8601 con `Z` u offset.
@@ -16,7 +16,7 @@ Base URL en desarrollo: `http://localhost:4000/api`.
 | --- | --- | --- | --- |
 | POST | `/auth/register` | No | Crea usuario, settings y cookies. |
 | POST | `/auth/login` | No | Inicia sesión y setea cookies. |
-| POST | `/auth/refresh` | Refresh | Rota el refresh token. |
+| POST | `/auth/refresh` | Refresh | Emite un access nuevo y devuelve el mismo refresh (sin rotación). |
 | POST | `/auth/logout` | No | Revoca el refresh token y limpia cookies. |
 | GET | `/auth/me` | Sí | Devuelve el usuario actual. |
 | PATCH | `/auth/me` | Sí | Actualiza nombre y/o zona horaria. |
@@ -49,6 +49,26 @@ Respuesta `201`:
   }
 }
 ```
+
+### POST `/auth/refresh`
+
+No acepta body. Respuesta `200`:
+
+```json
+{
+  "data": {
+    "user": { "id": 1 }
+  }
+}
+```
+
+El refresh token **no se rota**: la cookie `st_refresh` devuelta es la misma, así
+que dos pestañas pueden renovar en simultáneo sin revocarse entre sí. Si el token
+no existe, fue revocado o el usuario ya no existe, se revocan los refresh tokens
+del usuario y se responde `401 UNAUTHENTICATED` con el mensaje «Tu sesión expiró.
+Iniciá sesión nuevamente.». El cliente renueva en silencio
+ante cualquier 401 autenticada (incluida `UNAUTHENTICATED`, cuando la cookie de
+acceso ya se borró al vencer) y reintenta la petición original una sola vez.
 
 ### PATCH `/auth/me`
 

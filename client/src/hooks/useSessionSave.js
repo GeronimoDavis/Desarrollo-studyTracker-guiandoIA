@@ -2,11 +2,13 @@ import { useCallback, useRef, useState } from 'react';
 
 import { createSession } from '../api/sessions.js';
 import { SESSION_SAVED_EVENT } from '../lib/events.js';
+import { isAuthFailure } from '../lib/authRetry.js';
 
 export function useSessionSave() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [savedSession, setSavedSession] = useState(null);
+  const [pendingPayload, setPendingPayload] = useState(null);
   const lastPayloadRef = useRef(null);
 
   const send = useCallback(async (payload) => {
@@ -16,6 +18,7 @@ export function useSessionSave() {
     try {
       const data = await createSession(payload);
       setSavedSession(data.session);
+      setPendingPayload(null);
 
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
@@ -28,6 +31,7 @@ export function useSessionSave() {
       return data.session;
     } catch (requestError) {
       setError(requestError);
+      setPendingPayload(payload);
       throw requestError;
     } finally {
       setSaving(false);
@@ -55,6 +59,7 @@ export function useSessionSave() {
     setSaving(false);
     setError(null);
     setSavedSession(null);
+    setPendingPayload(null);
   }, []);
 
   return {
@@ -63,6 +68,8 @@ export function useSessionSave() {
     reset,
     saving,
     error,
-    savedSession
+    savedSession,
+    pendingPayload,
+    isAuthError: isAuthFailure
   };
 }
